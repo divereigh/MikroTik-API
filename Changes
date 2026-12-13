@@ -1,5 +1,9 @@
 Revision history for MikroTik-API
 
+2.1.0
+    - ssl_ca_file: verify the router's certificate against a private CA
+    - ssl_hostname: name the certificate must match (default: host); checked whenever ssl_ca_file or ssl_hostname is set
+
 2.0.1 20190926
     -fixed wrong dependecies in Makefile
     - added internal SO_* to also_private for POD-coverage test
