@@ -10,13 +10,13 @@ MikroTik::API - Client to MikroTik RouterOS API
 
 =head1 VERSION
 
-Version 2.0.1
+Version 2.1.0
 
 B<CAUTION:> Dependencies change with version 2.0.0. MikroTik::API now relies on Moo instead of Moose. Please be sure, dependencies are met before upgrading.
 
 =cut
 
-our $VERSION = '2.0.1';
+our $VERSION = '2.1.0';
 
 
 =head1 SYNOPSIS
@@ -62,6 +62,9 @@ use namespace::autoclean;
         autoconnect => 1, # optional (set to 0 if you do not want to connect during construction, default: 1)
         use_ssl => 1, # optional (0 for non ssl / 1 for ssl)
         port => 8729, # optonal (needed if you use another port then 8728 for non-ssl or 8729 for ssl)
+        ssl_verify => 1, # optional (0 to skip certificate verification, default: 1)
+        ssl_ca_file => '/path/to/ca.crt', # optional (verify against this CA rather than the system CAs; also checks the name)
+        ssl_hostname => 'mikrotik.example.org', # optional (name the certificate must match, default: host)
         debug => 0, # optional (set beween 0 (none) and 5 (most) for debug messages)
         timeout => 3, # optional (timeout after 3 seconds during connect)
         probe_before_talk => 3, # optional (probe connection before each actual command)
@@ -104,15 +107,29 @@ sub connect {
     }
 
     if ( $self->get_use_ssl ) {
+        my %ssl_args = (
+            SSL_cipher_list => 'HIGH',
+            SSL_verify_mode => $self->get_ssl_verify(),
+        );
+        # Optional private CA and expected name for the router's certificate
+        if ( defined $self->get_ssl_ca_file ) {
+            $ssl_args{SSL_ca_file} = $self->get_ssl_ca_file;
+        }
+        if ( $self->get_ssl_verify && ( defined $self->get_ssl_ca_file || defined $self->get_ssl_hostname ) ) {
+            my $name = $self->get_ssl_hostname // $self->get_host;
+            $ssl_args{SSL_verifycn_scheme} = 'default';
+            $ssl_args{SSL_verifycn_name}   = $name;
+            # SNI only for names, not for literal addresses
+            $ssl_args{SSL_hostname} = $name if $name !~ /^[0-9.]+$|:/;
+        }
         my $socket
             = try {
                 IO::Socket::SSL->new(
                     PeerHost        => $self->get_host,
                     PeerPort        => $self->get_port,
                     Proto           => 'tcp',
-                    SSL_cipher_list => 'HIGH',
-                    SSL_verify_mode => $self->get_ssl_verify(),
                     Timeout         => $self->get_timeout,
+                    %ssl_args,
                 );
             }
             catch {
@@ -390,6 +407,28 @@ has 'use_ssl'    => ( is => 'rw', reader => 'get_use_ssl', writer => 'set_use_ss
 =cut
 
 has 'ssl_verify' => ( is => 'rw', reader => 'get_ssl_verify', writer => 'set_ssl_verify', isa => Int, default => 1 );
+
+=head2 $api->get_ssl_ca_file(), $api->set_ssl_ca_file( $path )
+
+PEM file of the certificate authority (or authorities) to verify the router's
+certificate against, instead of the system's trusted CAs. Use this with a private
+CA that issues the routers' api-ssl certificates. When it is set (and ssl_verify
+is on) the certificate must also match the router's name: see ssl_hostname.
+
+=cut
+
+has 'ssl_ca_file' => ( is => 'rw', reader => 'get_ssl_ca_file', writer => 'set_ssl_ca_file', isa => Str );
+
+=head2 $api->get_ssl_hostname(), $api->set_ssl_hostname( $name )
+
+The name (or address) the router's certificate must match. Defaults to host.
+Set it when connecting by address to a router whose certificate carries its
+name, e.g. host => '192.0.2.1', ssl_hostname => 'router1.example.org'.
+Setting it turns on name checking even without ssl_ca_file.
+
+=cut
+
+has 'ssl_hostname' => ( is => 'rw', reader => 'get_ssl_hostname', writer => 'set_ssl_hostname', isa => Str );
 
 =head2 $api->get_new_auth_method(), $api->set_new_auth_method( $zero_or_one )
 
